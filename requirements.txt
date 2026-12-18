@@ -1,0 +1,12 @@
+numpy
+scipy
+opencv-python-headless
+rasterio
+pyproj
+pyogrio
+shapely
+pillow
+httpx
+requests
+tifffile
+ipywidgets

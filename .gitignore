@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+trabajo_dosel/
+datos_dosel/
+salidas_dosel/
+blender_portable/

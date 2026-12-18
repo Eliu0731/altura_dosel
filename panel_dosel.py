@@ -51,6 +51,9 @@ def mostrar(carpeta="salidas_dosel"):
     dd_fuente = W.Dropdown(options=[("Meta + WRI · 1 m (agregado)", "meta"), ("ETH Zürich · 10 m (2020)", "eth")], value="meta", description="Altura del dosel", layout=W.Layout(width="440px"), style=est2)
     html_fuente = nota("Meta/WRI: más detalle, lee solo tu provincia (tarda 1-5 min). ETH: baja teselas de 3°×3° (varios cientos de MB) una sola vez.")
     dd_est = W.Dropdown(options=[(v, k) for k, v in dd.ESTADISTICOS.items()], value="max", description="Agregar 1 m →", layout=W.Layout(width="440px"), style=est2)
+    dd_modo = W.Dropdown(options=list(ds.MODOS.items()), value="3d", description="Tipo de mapa", layout=W.Layout(width="440px"), style=est2)
+    dd_ley = W.Dropdown(options=list(ds.LEYENDAS.items()), value="continua", description="Leyenda", layout=W.Layout(width="440px"), style=est2)
+    html_modo = nota("2D plano: la misma paleta y leyenda sin relieve ni Blender (rápido, ideal para imprimir). Con 3D se usan inclinación, luz y exageración.")
     dd_res = W.Dropdown(options=list(ds.RESOLUCIONES.items()), value=10, description="Resolución", layout=W.Layout(width="440px"), style=est2)
     dd_cal = W.Dropdown(options=list(ds.CALIDAD), value=list(ds.CALIDAD)[0], description="Calidad render", layout=W.Layout(width="440px"), style=est2)
     sl_incl = W.IntSlider(value=50, min=0, max=70, step=5, description="Inclinación °", layout=sl_w, style=est2)
@@ -73,8 +76,10 @@ def mostrar(carpeta="salidas_dosel"):
 
     def _act(_=None):
         sl_tp.disabled = not cb_pueblos.value; sl_tk.disabled = not cb_picos.value; sl_tm.disabled = not cb_montanas.value
-        dd_est.disabled = dd_fuente.value != "meta"; actualizar()
-    for _cb in (cb_pueblos, cb_picos, cb_montanas, dd_fuente): _cb.observe(_act, names="value")
+        dd_est.disabled = dd_fuente.value != "meta"; es2d = dd_modo.value == "2d"
+        for _w in (sl_incl, sl_az, sl_el, sl_ex, cb_gpu): _w.disabled = es2d
+        actualizar()
+    for _cb in (cb_pueblos, cb_picos, cb_montanas, dd_fuente, dd_modo): _cb.observe(_act, names="value")
     _act()
     panel_cred = W.VBox([W.HTML("<h3>Créditos</h3>"), nota("Edita los textos; se aplican al siguiente mapa. Si activas capas, el pie añade solo las fuentes de las que se dibujaron "
                                                           "(GeoNames / OpenStreetMap)."), *[cw[k] for k, _, _ in CAMPOS], vista, b_reset])
@@ -110,13 +115,13 @@ def mostrar(carpeta="salidas_dosel"):
             clear_output(wait=True)
             try:
                 t0 = time.time()
-                if estado["blender"] is None and not ds.shutil.which("blender") and not os.environ.get("BLENDER"):
+                if dd_modo.value == "3d" and estado["blender"] is None and not ds.shutil.which("blender") and not os.environ.get("BLENDER"):
                     prog(0.01, "Instalando Blender (solo la primera vez)…"); estado["blender"] = ds.instalar_blender()
                 tam = dict(pueblos=sl_tp.value / 100, picos=sl_tk.value / 100, montanas=sl_tm.value / 100)
-                sal = ds.generar(dd_prov.value, os.path.join(carpeta, f"dosel_{ds._slug(dd_prov.value)}_{dd_fuente.value}.jpg"), dd_fuente.value, dd_est.value, dd_res.value,
+                sal = ds.generar(dd_prov.value, os.path.join(carpeta, f"dosel_{ds._slug(dd_prov.value)}_{dd_fuente.value}_{dd_modo.value}.jpg"), dd_fuente.value, dd_est.value, dd_res.value,
                                  dd_cal.value, sl_incl.value, sl_az.value, sl_el.value, sl_ex.value or None, dd_pal.value, dd_fondo.value, t_tit.value or None, t_sub.value or None,
                                  valores(), pueblos=8 if cb_pueblos.value else 0, picos=8 if cb_picos.value else 0, montanas=3 if cb_montanas.value else 0, rios=cb_rios.value,
-                                 tam_rotulos=tam, gpu=cb_gpu.value and bool(gpu_nombre), blender=estado["blender"], progreso=prog)
+                                 tam_rotulos=tam, gpu=cb_gpu.value and bool(gpu_nombre), blender=estado["blender"], progreso=prog, modo=dd_modo.value, leyenda=dd_ley.value)
                 barra.bar_style = "success"; prog(1.0, f"Listo en {time.time() - t0:.0f} s: {sal}")
                 refrescar_hist(); display(IPImage(filename=sal, width=900))
                 if cb_desc.value: descargar([sal])
@@ -127,7 +132,7 @@ def mostrar(carpeta="salidas_dosel"):
             finally:
                 b_gen.disabled = False
     b_gen.on_click(generar)
-    panel_gen = W.VBox([dd_prov, dd_fuente, html_fuente, dd_est, dd_res, dd_cal, sl_incl, sl_az, sl_el, sl_ex, html_ex, dd_pal, dd_fondo, t_tit, t_sub,
+    panel_gen = W.VBox([dd_prov, dd_fuente, html_fuente, dd_est, dd_modo, html_modo, dd_ley, dd_res, dd_cal, sl_incl, sl_az, sl_el, sl_ex, html_ex, dd_pal, dd_fondo, t_tit, t_sub,
                         nota("Capas opcionales (GeoNames / OpenStreetMap):"), W.HBox([cb_pueblos, cb_picos, cb_montanas, cb_rios]), W.HBox([sl_tp, sl_tk]), sl_tm,
                         W.HBox([cb_gpu, cb_desc]), html_gpu, b_gen, barra, etq, W.HBox([hist, b_redesc]), out])
     tab = W.Tab(children=[panel_gen, panel_cred]); tab.set_title(0, "Generar"); tab.set_title(1, "Créditos")

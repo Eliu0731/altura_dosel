@@ -19,7 +19,7 @@ Ambas licencias: CC BY 4.0.
 
 Abre `altura_dosel_colab.ipynb`, ejecuta la celda 1 (clona el repo) y la celda 2 (panel). El panel tiene dos pestañas:
 
-- **Generar**: provincia (lista desplegable), fuente del dosel, agregación, resolución, calidad del render, inclinación, luz, exageración, paleta, fondo, título y subtítulo.
+- **Generar**: provincia (lista desplegable), fuente del dosel, agregación, **tipo de mapa (3D con Blender o 2D plano)**, **leyenda (degradé continuo o por clases 0–5, 5–10, 10–20, 20–30, >30 m)**, resolución, calidad del render, inclinación, luz, exageración, paleta, fondo, título y subtítulo.
   **Capas opcionales**: pueblos, picos, montañas y ríos (con tamaño de rótulo ajustable). Opción de GPU.
 - **Créditos**: elaboración (por defecto `@elisaurysuárez`), «inspirado en» (vacío = se omite), fuente de los datos, límites, render y nota. Con vista previa del pie.
 
@@ -29,9 +29,10 @@ Abre `altura_dosel_colab.ipynb`, ejecuta la celda 1 (clona el repo) y la celda 2
 import dosel
 dosel.generar("Peravia")                                   # Meta/WRI, borrador
 dosel.generar("La Vega", fuente="eth", calidad="alta (3600 px, 64 muestras)", pueblos=6, picos=4)
+dosel.generar("Santiago", modo="2d", leyenda="clases")     # mapa plano, sin Blender
 ```
 
-También por línea de comandos: `python dosel.py "San Juan" --fuente meta --res 15 --calidad media --pueblos 6 --picos 4 --gpu`.
+También por línea de comandos: `python dosel.py "San Juan" --fuente meta --res 15 --calidad media --pueblos 6 --picos 4 --gpu`; `--modo 2d --leyenda clases` para el mapa plano con leyenda por clases.
 
 Necesita Blender: en Colab `dosel.instalar_blender()` (el panel lo hace solo); en tu PC `pip install bpy` o pasa `blender=r"C:\...\blender.exe"`.
 

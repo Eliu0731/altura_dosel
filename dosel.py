@@ -23,6 +23,9 @@ PALETAS = {   # (fracción de la altura máxima, RGB)
     "viridis": [(0.0, (253, 231, 37)), (0.25, (94, 201, 98)), (0.5, (33, 145, 140)), (0.75, (59, 82, 139)), (1.0, (68, 1, 84))],
     "esmeralda": [(0.0, (245, 247, 240)), (0.3, (196, 226, 176)), (0.6, (96, 176, 110)), (1.0, (6, 64, 48))],
 }
+CLASES = [(0, 5), (5, 10), (10, 20), (20, 30), (30, None)]   # leyenda por clases (m)
+MODOS = {"3D (Blender, relieve y sombra)": "3d", "2D plano (rápido, sin Blender)": "2d"}
+LEYENDAS = {"Degradé continuo": "continua", "Por clases (0–5, 5–10, 10–20, 20–30, >30 m)": "clases"}
 FONDOS = {"blanco": (255, 255, 255), "crema": (245, 240, 228), "gris claro": (231, 231, 228), "arena": (236, 226, 205), "oscuro": (24, 26, 30)}
 NOMBRES_FUENTE = {"meta": "Meta + WRI, High Resolution Canopy Height Map 1 m (CC BY 4.0)", "eth": "ETH Zürich, Global Canopy Height 10 m 2020 v1 (Lang et al.; CC BY 4.0)"}
 CREDITOS_BASE = {"elaboracion": "@elisaurysuárez", "inspirado": "", "altura": "", "limite": "IGN, División Político-Administrativa 2023", "render": "Blender", "nota": ""}
@@ -131,13 +134,25 @@ def dibujar_capas(img, cap, proy, tam=None):
 
 
 # ------------------------------------------------------------------ preparación
+def etiqueta_clase(c): return f"> {c[0]}" if c[1] is None else f"{c[0]}–{c[1]}"
+
+
+def colorear_clases(z, paleta="bosque", vref=40.0):
+    """Cada clase de CLASES toma el color de la paleta en su punto medio (la última, en 35 m)."""
+    out = np.zeros(z.shape + (3,), np.uint8)
+    for a, b in CLASES:
+        m = (z >= a) & ((z < b) if b is not None else True)
+        out[m] = colorear(np.array([[(a + b) / 2 if b is not None else a + 5]], np.float32), vref, paleta)[0, 0]
+    return out
+
+
 def colorear(z, vmax, paleta="bosque"):
     st = PALETAS[paleta]; f = np.clip(z / vmax, 0, 1)
     return np.dstack([np.interp(f, [s[0] for s in st], [s[1][c] for s in st]) for c in range(3)]).astype(np.uint8)
 
 
 def preparar(provincia, trabajo="trabajo_dosel", datos="datos_dosel", fuente="meta", estadistico="max", res=10, paleta="bosque", pueblos=0, picos=0, montanas=0,
-             rios=False, progreso=None):
+             rios=False, progreso=None, leyenda="continua"):
     P = progreso or (lambda f, t="": None); geom = limite(provincia); slug = _slug(provincia)
     carp = os.path.abspath(os.path.join(trabajo, slug)); os.makedirs(carp, exist_ok=True); os.makedirs(datos, exist_ok=True)
     x0, y0, x1, y1 = geom.bounds; X0 = int(x0 // 100 * 100) - 200; Y1 = int(y1 // 100 * 100) + 300
@@ -155,7 +170,7 @@ def preparar(provincia, trabajo="trabajo_dosel", datos="datos_dosel", fuente="me
     alfa = np.asarray(mk.resize((W, H), Image.LANCZOS)); dentro = alfa > 127
     vals = z[dentro]
     vmax = float(np.clip(math.ceil(np.percentile(vals, 99.8) / 5) * 5, 15, 60)) if vals.size else 40.0
-    rgb = colorear(z, vmax, paleta)
+    rgb = colorear_clases(z, paleta) if leyenda == "clases" else colorear(z, vmax, paleta)
     cap, usadas = dict(pueblos=[], picos=[], montanas=[], rios=[]), []
     if pueblos or picos or montanas or rios:
         P(0.58, "Buscando capas…"); cap, usadas = reunir_capas(geom, datos, slug, pueblos, picos, montanas, rios)
@@ -168,7 +183,7 @@ def preparar(provincia, trabajo="trabajo_dosel", datos="datos_dosel", fuente="me
     np.save(os.path.join(carp, "height.npy"), zz); json.dump({"w": w2, "h": h2, "cs": float(res * paso)}, open(os.path.join(carp, "meta.json"), "w"))
     p99 = float(np.percentile(vals, 99)) if vals.size else 20.0
     return dict(carpeta=carp, w=w2, h=h2, cs=float(res * paso), paso=paso, vmax=vmax, p99=p99, W=W, H=H, res=res, media=float(vals.mean()) if vals.size else 0,
-                cobertura=float((vals > 5).mean() * 100) if vals.size else 0, fuentes_capas=usadas, paleta=paleta, capas=cap, z=zz,
+                cobertura=float((vals > 5).mean() * 100) if vals.size else 0, fuentes_capas=usadas, paleta=paleta, leyenda=leyenda, capas=cap, z=zz,
                 x0=X0, y0=Y1 - (h2 - 1) * res * paso)
 
 
@@ -185,12 +200,13 @@ def armar_pie(c, fuente, fuentes_capas=()):
     return " · ".join(partes)
 
 
-def _componer(src, salida, titulo, subtitulo, pie, info, fondo="blanco", proy=None, tam_rotulos=None):
+def _componer(src, salida, titulo, subtitulo, pie, info, fondo="blanco", proy=None, tam_rotulos=None, plano=False):
     bg = FONDOS.get(fondo, FONDOS["blanco"]) if not str(fondo).startswith("#") else tuple(int(str(fondo)[i:i + 2], 16) for i in (1, 3, 5))
     tinta = (255, 255, 255) if sum(bg) < 300 else (35, 35, 35)
     r = Image.open(src).convert("RGBA"); a_ = np.asarray(r).copy(); al = a_[..., 3].astype(np.float32) / 255
     hh, ww = al.shape; m = int(0.05 * max(hh, ww)); ramp = lambda n: np.clip(np.minimum(np.arange(n), np.arange(n)[::-1]) / m, 0, 1) ** 2
-    al = np.where(al > 0.95, al, np.clip((al - 0.012) / 0.988, 0, 1) * ramp(hh)[:, None] * ramp(ww)[None, :])      # sombra sin borde de cuadro
+    if plano: pass
+    else: al = np.where(al > 0.95, al, np.clip((al - 0.012) / 0.988, 0, 1) * ramp(hh)[:, None] * ramp(ww)[None, :])      # sombra sin borde de cuadro
     a_[..., 3] = (al * 255).astype(np.uint8); r = Image.fromarray(a_, "RGBA"); RW, RH = r.size; S = RW / 3600.0
     if proy and any(info["capas"].values()):
         proy = dict(proy, s=max(RW, RH) / proy["ortho"]); r = dibujar_capas(r, info["capas"], dict(proy, z=info["z"]), tam_rotulos)
@@ -201,18 +217,25 @@ def _componer(src, salida, titulo, subtitulo, pie, info, fondo="blanco", proy=No
     while tam_t > 90 and dr.textlength(titulo, font=F(tam_t)) > CW * 0.9: tam_t -= 5
     dr.text((CW - 150 * S - dr.textlength(subtitulo, font=F(150)), 60 * S), subtitulo, font=F(150), fill=tinta)
     dr.text((CW - 150 * S - dr.textlength(titulo, font=F(tam_t)), (60 + 170) * S + (230 - tam_t) * 0.3 * S), titulo, font=F(tam_t), fill=tinta)
-    # leyenda: barra vertical de altura (m) abajo a la izquierda
+    # leyenda: barra vertical (degradé) o cuadros por clases, abajo a la izquierda
     lx, ly, lw, lh = int(170 * S), CH - inf + int(150 * S), int(95 * S), int(400 * S); vmax = info["vmax"]
     dr.text((lx - 20 * S, ly - 150 * S), "altura (m)", font=F(78), fill=tinta)
-    col = colorear(np.linspace(vmax, 0, lh)[:, None] * np.ones((1, 4)), vmax, info["paleta"])[:, :1, :]
-    img.paste(Image.fromarray(np.repeat(col, lw, axis=1)).convert("RGB"), (lx, ly)); dr.rectangle([lx, ly, lx + lw, ly + lh], outline=tinta, width=max(1, int(2 * S)))
-    paso = 10 if vmax > 25 else 5
-    for v in list(range(0, int(vmax) + 1, paso)):
-        y = ly + lh - lh * v / vmax; dr.line([lx + lw, y, lx + lw + 22 * S, y], fill=tinta, width=max(1, int(3 * S)))
-        dr.text((lx + lw + 40 * S, y), str(v), font=F(66), fill=tinta, anchor="lm")
+    if info.get("leyenda") == "clases":
+        n = len(CLASES); alto = lh / n
+        for k, c in enumerate(reversed(CLASES)):
+            y = ly + k * alto; col = tuple(int(v) for v in colorear_clases(np.array([[c[0] + 1.0]], np.float32), info["paleta"])[0, 0])
+            dr.rectangle([lx, y, lx + lw, y + alto - 6 * S], fill=col, outline=tinta, width=max(1, int(2 * S)))
+            dr.text((lx + lw + 40 * S, y + alto / 2 - 3 * S), etiqueta_clase(c), font=F(62), fill=tinta, anchor="lm")
+    else:
+        col = colorear(np.linspace(vmax, 0, lh)[:, None] * np.ones((1, 4)), vmax, info["paleta"])[:, :1, :]
+        img.paste(Image.fromarray(np.repeat(col, lw, axis=1)).convert("RGB"), (lx, ly)); dr.rectangle([lx, ly, lx + lw, ly + lh], outline=tinta, width=max(1, int(2 * S)))
+        paso = 10 if vmax > 25 else 5
+        for v in list(range(0, int(vmax) + 1, paso)):
+            y = ly + lh - lh * v / vmax; dr.line([lx + lw, y, lx + lw + 22 * S, y], fill=tinta, width=max(1, int(3 * S)))
+            dr.text((lx + lw + 40 * S, y), str(v), font=F(66), fill=tinta, anchor="lm")
     if info.get("cobertura") is not None:
-        dr.text((lx + lw + 420 * S, ly + 120 * S), f"Dosel > 5 m: {info['cobertura']:.0f} % de la provincia", font=F(68), fill=tinta)
-        dr.text((lx + lw + 420 * S, ly + 220 * S), f"Altura media: {info['media']:.1f} m", font=F(68), fill=tinta)
+        dr.text((lx + lw + 560 * S, ly + 120 * S), f"Dosel > 5 m: {info['cobertura']:.0f} % de la provincia", font=F(68), fill=tinta)
+        dr.text((lx + lw + 560 * S, ly + 220 * S), f"Altura media: {info['media']:.1f} m", font=F(68), fill=tinta)
     tam = 58
     while tam > 28 and dr.textlength(pie, font=F(tam)) > 0.94 * CW: tam -= 1
     dr.text((CW / 2, CH - 70 * S), pie, font=F(tam), fill=tinta, anchor="mm")
@@ -222,32 +245,39 @@ def _componer(src, salida, titulo, subtitulo, pie, info, fondo="blanco", proy=No
 # ------------------------------------------------------------------ principal
 def generar(provincia, salida=None, fuente="meta", estadistico="max", res=10, calidad="borrador (1400 px, 12 muestras)", inclinacion=50, azimut=315, elevacion=35,
             exageracion=None, paleta="bosque", fondo="blanco", titulo=None, subtitulo=None, creditos=None, pueblos=0, picos=0, montanas=0, rios=False, tam_rotulos=None,
-            gpu=False, blender=None, trabajo="trabajo_dosel", datos="datos_dosel", progreso=None, mostrar=False, reutilizar_render=False):
+            gpu=False, blender=None, trabajo="trabajo_dosel", datos="datos_dosel", progreso=None, mostrar=False, reutilizar_render=False, modo="3d", leyenda="continua"):
     """Genera el mapa y devuelve la ruta del JPG. fuente: 'meta' (Meta+WRI 1 m, agregado a `res` m) o 'eth' (ETH 10 m).
     estadistico (solo Meta): 'max', 'p90' o 'media' del bloque de 1 m. exageracion=None -> automática. inclinacion: 0 = cenital, 50 = oblicua, 65 = baja."""
     P = progreso or (lambda f, t="": None); ancho, muestras = CALIDAD[calidad] if isinstance(calidad, str) else calidad
     nombre = _nombre_oficial(provincia)
-    info = preparar(provincia, trabajo, datos, fuente, estadistico, res, paleta, pueblos, picos, montanas, rios, P)
+    info = preparar(provincia, trabajo, datos, fuente, estadistico, res, paleta, pueblos, picos, montanas, rios, P, leyenda)
     Wm, Hm = (info["w"] - 1) * info["cs"], (info["h"] - 1) * info["cs"]; L = max(Wm, Hm)
-    ex = exageracion if exageracion else float(np.clip(0.03 * L / max(info["p99"], 8.0), 8, 250))
-    T = math.radians(inclinacion); rel = info["vmax"] * ex
-    fh = (Hm * math.cos(T) + rel * math.sin(T)) * 1.05 / Hm + 0.05 * Wm / Hm; uc = rel * math.sin(T) / 2
-    out = os.path.join(info["carpeta"], "render.png")
-    par = dict(carpeta=info["carpeta"], salida=out, ancho=ancho, muestras=muestras, paso=1, azimut=azimut, elevacion=elevacion, exageracion=ex, sol=3.2, ambiente=0.6,
-               gpu=gpu, zmin=0.0, sol_ang=8, marco=[1.08, fh, 0.0], suelo=True, separacion_m=2, inclinacion=inclinacion, centro_u=uc)
-    pj = os.path.join(info["carpeta"], "params.json"); json.dump(par, open(pj, "w"))
-    print(f"{nombre}: altura media {info['media']:.1f} m, dosel>5 m en {info['cobertura']:.0f} %; exageración ×{ex:.0f}; malla cada {info['cs']:.0f} m; render {ancho} px")
-    P(0.62, "Blender: construyendo la malla y renderizando…")
-    if not (reutilizar_render and os.path.exists(out)):
-        if os.path.exists(out): os.remove(out)
-        r = subprocess.run(_comando_blender(pj, blender), capture_output=True, text=True)
-        if r.returncode or not os.path.exists(out): print(r.stdout[-1500:], r.stderr[-2500:]); raise SystemExit("falló el render de Blender")
-        lin = next((l for l in r.stdout.splitlines() if l.startswith("DISPOSITIVO:")), "DISPOSITIVO: desconocido"); print("Render con:", lin.split(":", 1)[1].strip())
-    proy = dict(x0=info["x0"], y0=info["y0"], cs=info["cs"], w=info["w"], h=info["h"], ex=ex, Wm=Wm, Hm=Hm, cosT=math.cos(T), sinT=math.sin(T), uc=uc, ortho=max(1.08 * Wm, fh * Hm))
+    out = os.path.join(info["carpeta"], "render.png" if modo == "3d" else "plano.png")
+    if modo == "2d":                                                          # mapa plano: la propia textura, sin Blender
+        print(f"{nombre}: altura media {info['media']:.1f} m, dosel>5 m en {info['cobertura']:.0f} %; mapa 2D plano, {ancho} px")
+        im = Image.open(os.path.join(info["carpeta"], "color.png")).convert("RGBA"); im = im.resize((ancho, int(round(ancho * im.height / im.width))), Image.LANCZOS); im.save(out)
+        fh = Hm / Wm * 1.0; ex = 0.0; T = 0.0; uc = 0.0
+        proy = dict(x0=info["x0"], y0=info["y0"], cs=info["cs"], w=info["w"], h=info["h"], ex=0.0, Wm=Wm, Hm=Hm, cosT=1.0, sinT=0.0, uc=0.0, ortho=max(Wm, Hm))
+    else:
+        ex = exageracion if exageracion else float(np.clip(0.03 * L / max(info["p99"], 8.0), 8, 250))
+        T = math.radians(inclinacion); rel = info["vmax"] * ex
+        fh = (Hm * math.cos(T) + rel * math.sin(T)) * 1.05 / Hm + 0.05 * Wm / Hm; uc = rel * math.sin(T) / 2
+        par = dict(carpeta=info["carpeta"], salida=out, ancho=ancho, muestras=muestras, paso=1, azimut=azimut, elevacion=elevacion, exageracion=ex, sol=3.2, ambiente=0.6,
+                   gpu=gpu, zmin=0.0, sol_ang=8, marco=[1.08, fh, 0.0], suelo=True, separacion_m=2, inclinacion=inclinacion, centro_u=uc)
+        pj = os.path.join(info["carpeta"], "params.json"); json.dump(par, open(pj, "w"))
+        print(f"{nombre}: altura media {info['media']:.1f} m, dosel>5 m en {info['cobertura']:.0f} %; exageración ×{ex:.0f}; malla cada {info['cs']:.0f} m; render {ancho} px")
+        P(0.62, "Blender: construyendo la malla y renderizando…")
+        if not (reutilizar_render and os.path.exists(out)):
+            if os.path.exists(out): os.remove(out)
+            r = subprocess.run(_comando_blender(pj, blender), capture_output=True, text=True)
+            if r.returncode or not os.path.exists(out): print(r.stdout[-1500:], r.stderr[-2500:]); raise SystemExit("falló el render de Blender")
+            lin = next((l for l in r.stdout.splitlines() if l.startswith("DISPOSITIVO:")), "DISPOSITIVO: desconocido"); print("Render con:", lin.split(":", 1)[1].strip())
+        proy = dict(x0=info["x0"], y0=info["y0"], cs=info["cs"], w=info["w"], h=info["h"], ex=ex, Wm=Wm, Hm=Hm, cosT=math.cos(T), sinT=math.sin(T), uc=uc, ortho=max(1.08 * Wm, fh * Hm))
     P(0.93, "Componiendo título, leyenda y créditos…")
     c = dict(CREDITOS_BASE); c.update(creditos or {})
+    if modo == "2d" and c.get("render", "").strip().lower() == "blender": c["render"] = ""      # el mapa plano no usa Blender
     sal = salida or os.path.join("salidas_dosel", f"dosel_{_slug(provincia)}_{fuente}.jpg"); os.makedirs(os.path.dirname(os.path.abspath(sal)), exist_ok=True)
-    img = _componer(out, sal, (titulo or nombre).upper(), subtitulo if subtitulo is not None else "Altura del dosel", armar_pie(c, fuente, info["fuentes_capas"]), info, fondo, proy, tam_rotulos)
+    img = _componer(out, sal, (titulo or nombre).upper(), subtitulo if subtitulo is not None else "Altura del dosel", armar_pie(c, fuente, info["fuentes_capas"]), info, fondo, proy, tam_rotulos, modo == "2d")
     P(1.0, "Listo")
     if mostrar:
         try:
@@ -264,7 +294,8 @@ if __name__ == "__main__":
     ap.add_argument("--inclinacion", type=float, default=50); ap.add_argument("--azimut", type=float, default=315); ap.add_argument("--exageracion", type=float)
     ap.add_argument("--paleta", choices=list(PALETAS), default="bosque"); ap.add_argument("--fondo", default="blanco")
     ap.add_argument("--pueblos", type=int, default=0); ap.add_argument("--picos", type=int, default=0); ap.add_argument("--montanas", type=int, default=0); ap.add_argument("--rios", action="store_true")
+    ap.add_argument("--modo", choices=["3d", "2d"], default="3d"); ap.add_argument("--leyenda", choices=["continua", "clases"], default="continua")
     ap.add_argument("--gpu", action="store_true"); ap.add_argument("--blender"); a = ap.parse_args()
     cal = next((k for k in CALIDAD if k.startswith(a.calidad)), a.calidad)
     print(generar(a.provincia, a.salida, a.fuente, a.estadistico, a.res, cal, a.inclinacion, a.azimut, 35, a.exageracion, a.paleta, a.fondo, pueblos=a.pueblos, picos=a.picos,
-                  montanas=a.montanas, rios=a.rios, gpu=a.gpu, blender=a.blender))
+                  montanas=a.montanas, rios=a.rios, gpu=a.gpu, blender=a.blender, modo=a.modo, leyenda=a.leyenda))

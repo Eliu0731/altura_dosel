@@ -1,5 +1,7 @@
 # Altura del dosel en 3D · provincias de República Dominicana
 
+[![Abrir en Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Eliu0731/altura_dosel/blob/main/altura_dosel_colab.ipynb)
+
 Mapas 3D de la **altura del dosel** (canopy height) por provincia, al estilo de
 [3d-canopy-height-maps](https://github.com/milos-agathon/3d-canopy-height-maps) de Milos Popovic: la altura de los árboles es el relieve y también el color
 (del beige al verde oscuro), con cámara inclinada y sombra, renderizado con Blender (Cycles). Título, leyenda de altura y créditos incluidos.

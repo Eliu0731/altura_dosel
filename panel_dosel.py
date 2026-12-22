@@ -17,19 +17,67 @@ CAMPOS = [  # (clave, etiqueta, ayuda)
 ]
 
 
-def _nombre_gpu():
+AZUL = "#1a73e8"
+
+
+def _nvidia_smi():
+    """Ruta de nvidia-smi (en Colab puede no estar en el PATH del kernel), o None."""
+    import shutil
+    for c in (shutil.which("nvidia-smi"), "/usr/bin/nvidia-smi", "/opt/bin/nvidia-smi", "/usr/local/nvidia/bin/nvidia-smi", "/usr/lib/wsl/lib/nvidia-smi"):
+        if c and os.path.exists(c): return c
+    return None
+
+
+def _nvidia(args):
     import subprocess
     try:
-        r = subprocess.run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], capture_output=True, text=True, timeout=20)
-        return (r.stdout.strip().splitlines() or [None])[0] if r.returncode == 0 else None
+        r = subprocess.run([_nvidia_smi() or "nvidia-smi"] + args, capture_output=True, text=True, timeout=20)
+        return r.stdout.strip() if r.returncode == 0 else ""
     except Exception:
-        return None
+        return ""
+
+
+def _nombre_gpu():
+    """Nombre de la GPU NVIDIA (p. ej. «Tesla T4») o None. Busca de varias formas: nvidia-smi (nombre o -L), el controlador y, si hace falta, torch."""
+    import glob
+    lin = _nvidia(["--query-gpu=name", "--format=csv,noheader"]).splitlines()
+    if lin and lin[0].strip(): return lin[0].strip()
+    lin = _nvidia(["-L"]).splitlines()                                    # «GPU 0: Tesla T4 (UUID: …)»
+    if lin and ":" in lin[0]: return lin[0].split(":", 1)[1].split("(UUID")[0].strip() or None
+    try:                                                                  # controlador cargado aunque nvidia-smi no responda
+        for f in glob.glob("/proc/driver/nvidia/gpus/*/information"):
+            for l in open(f):
+                if l.startswith("Model:"): return l.split(":", 1)[1].strip()
+    except Exception: pass
+    if os.path.exists("/dev/nvidia0"):                                    # torch solo si de verdad hay un dispositivo NVIDIA (importarlo tarda)
+        try:
+            import torch
+            if torch.cuda.is_available(): return torch.cuda.get_device_name(0)
+        except Exception: pass
+    return None
+
+
+def letrero_azul(html):
+    """Recuadro azul bien visible para avisar de que la GPU está activa (mismo estilo que Mapas Atlas y el mapa geológico)."""
+    return f"<div style='font:13px sans-serif;color:#0b57d0;background:#e8f0fe;border-left:4px solid {AZUL};padding:6px 10px;width:500px'>{html}</div>"
+
+
+def aviso_gpu(gpu, usar=True, modo="3d"):
+    """Recuadro azul si hay GPU y Blender la usará; gris si está desmarcada o el mapa es 2D; naranja si no hay GPU."""
+    if not gpu:
+        return ("<span style='font:12px sans-serif;color:#a60'>Sin GPU (Entorno de ejecución → Cambiar tipo de entorno → GPU T4): "
+                "el render irá por CPU, más lento.</span>")
+    if modo == "2d":
+        return f"<span style='font:12px sans-serif;color:#555'>GPU detectada ({gpu}); el mapa 2D plano no la necesita.</span>"
+    if usar:
+        return letrero_azul(f"<b>GPU activa:</b> {gpu}. El render 3D (Blender) se hará con la GPU.")
+    return f"<span style='font:12px sans-serif;color:#555'>GPU detectada ({gpu}) pero desmarcada: el render irá por la CPU.</span>"
 
 
 def mostrar(carpeta="salidas_dosel"):
     import ipywidgets as W
     from IPython.display import display, Image as IPImage, clear_output
-    gpu_nombre = _nombre_gpu(); estado = dict(blender=None); provs = ds.provincias()
+    estado = dict(blender=None, gpu=_nombre_gpu()); provs = ds.provincias()
     ancho = W.Layout(width="620px"); est = {"description_width": "170px"}; est2 = {"description_width": "130px"}; sl_w = W.Layout(width="440px")
     nota = lambda t: W.HTML(f"<span style='font:12px sans-serif;color:#555'>{t}</span>")
 
@@ -66,8 +114,7 @@ def mostrar(carpeta="salidas_dosel"):
     t_tit = W.Text(value="", description="Título", placeholder="vacío = nombre de la provincia", layout=ancho, style=est2)
     t_sub = W.Text(value="", description="Subtítulo", placeholder="vacío = «Altura del dosel»", layout=ancho, style=est2)
     cb_gpu = W.Checkbox(value=True, description="Usar GPU si hay", indent=False)
-    html_gpu = W.HTML(value=(f"<span style='font:12px sans-serif;color:#2a7'>GPU detectada: {gpu_nombre}</span>" if gpu_nombre else
-                             "<span style='font:12px sans-serif;color:#a60'>Sin GPU (Entorno de ejecución → Cambiar tipo de entorno → GPU T4): el render irá por CPU, más lento.</span>"))
+    html_gpu = W.HTML()
     cb_desc = W.Checkbox(value=True, description="Descargar al terminar", indent=False)
     cb_pueblos = W.Checkbox(value=False, description="Pueblos", indent=False); cb_picos = W.Checkbox(value=False, description="Picos", indent=False)
     cb_montanas = W.Checkbox(value=False, description="Montañas", indent=False); cb_rios = W.Checkbox(value=False, description="Ríos", indent=False)
@@ -78,8 +125,12 @@ def mostrar(carpeta="salidas_dosel"):
         sl_tp.disabled = not cb_pueblos.value; sl_tk.disabled = not cb_picos.value; sl_tm.disabled = not cb_montanas.value
         dd_est.disabled = dd_fuente.value != "meta"; es2d = dd_modo.value == "2d"
         for _w in (sl_incl, sl_az, sl_el, sl_ex, cb_gpu): _w.disabled = es2d
-        actualizar()
-    for _cb in (cb_pueblos, cb_picos, cb_montanas, dd_fuente, dd_modo): _cb.observe(_act, names="value")
+        actualiza_gpu(); actualizar()
+
+    def actualiza_gpu(redetectar=False):
+        if redetectar: estado["gpu"] = _nombre_gpu()
+        html_gpu.value = aviso_gpu(estado["gpu"], cb_gpu.value, dd_modo.value)
+    for _cb in (cb_pueblos, cb_picos, cb_montanas, dd_fuente, dd_modo, cb_gpu): _cb.observe(_act, names="value")
     _act()
     panel_cred = W.VBox([W.HTML("<h3>Créditos</h3>"), nota("Edita los textos; se aplican al siguiente mapa. Si activas capas, el pie añade solo las fuentes de las que se dibujaron "
                                                           "(GeoNames / OpenStreetMap)."), *[cw[k] for k, _, _ in CAMPOS], vista, b_reset])
@@ -115,13 +166,14 @@ def mostrar(carpeta="salidas_dosel"):
             clear_output(wait=True)
             try:
                 t0 = time.time()
+                if dd_modo.value == "3d": actualiza_gpu(redetectar=True)          # vuelve a mirar la GPU por si cambió la sesión
                 if dd_modo.value == "3d" and estado["blender"] is None and not ds.shutil.which("blender") and not os.environ.get("BLENDER"):
                     prog(0.01, "Instalando Blender (solo la primera vez)…"); estado["blender"] = ds.instalar_blender()
                 tam = dict(pueblos=sl_tp.value / 100, picos=sl_tk.value / 100, montanas=sl_tm.value / 100)
                 sal = ds.generar(dd_prov.value, os.path.join(carpeta, f"dosel_{ds._slug(dd_prov.value)}_{dd_fuente.value}_{dd_modo.value}.jpg"), dd_fuente.value, dd_est.value, dd_res.value,
                                  dd_cal.value, sl_incl.value, sl_az.value, sl_el.value, sl_ex.value or None, dd_pal.value, dd_fondo.value, t_tit.value or None, t_sub.value or None,
                                  valores(), pueblos=8 if cb_pueblos.value else 0, picos=8 if cb_picos.value else 0, montanas=3 if cb_montanas.value else 0, rios=cb_rios.value,
-                                 tam_rotulos=tam, gpu=cb_gpu.value and bool(gpu_nombre), blender=estado["blender"], progreso=prog, modo=dd_modo.value, leyenda=dd_ley.value)
+                                 tam_rotulos=tam, gpu=cb_gpu.value and bool(estado["gpu"]), blender=estado["blender"], progreso=prog, modo=dd_modo.value, leyenda=dd_ley.value)
                 barra.bar_style = "success"; prog(1.0, f"Listo en {time.time() - t0:.0f} s: {sal}")
                 refrescar_hist(); display(IPImage(filename=sal, width=900))
                 if cb_desc.value: descargar([sal])

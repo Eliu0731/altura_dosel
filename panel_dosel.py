@@ -188,4 +188,4 @@ def mostrar(carpeta="salidas_dosel"):
                         nota("Capas opcionales (GeoNames / OpenStreetMap):"), W.HBox([cb_pueblos, cb_picos, cb_montanas, cb_rios]), W.HBox([sl_tp, sl_tk]), sl_tm,
                         W.HBox([cb_gpu, cb_desc]), html_gpu, b_gen, barra, etq, W.HBox([hist, b_redesc]), out])
     tab = W.Tab(children=[panel_gen, panel_cred]); tab.set_title(0, "Generar"); tab.set_title(1, "Créditos")
-    display(tab); return tab
+    display(tab)                                                            # sin «return»: Colab mostraría el panel otra vez
